@@ -1,7 +1,6 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_dict.h"          // _PyDict_Pop_KnownHash()
-#include "pycore_lock.h"          // _PyRWMutex
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
 #include "pycore_object.h"        // _PyObject_GC_TRACK
@@ -1091,6 +1090,7 @@ struct clock_cache_object;
 
 typedef struct clock_entry {
     PyObject_HEAD
+    // Key, result, and hash never change after publication.
     PyObject* key;
     PyObject* result;
     Py_hash_t hash;
@@ -1126,10 +1126,10 @@ typedef struct clock_cache_object {
 
     Py_ssize_t capacity;
     Py_ssize_t hand;
-    _PyRWMutex mutex;
+    int updating;               // Prevent recursive mutation during dict callbacks
 
     PyObject* dict;             // key -> clock_entry
-    clock_entry** cache;        // Fixed array of entry pointers
+    clock_entry** cache;        // Ring owns references to live entries; NULL is empty
     PyObject* func;             // Wrapper python function
     PyObject* kwd_mark;         // Marker separating positional, keyword args
     int typed;
@@ -1180,7 +1180,7 @@ static PyObject* clock_cache_new(PyTypeObject* type, PyObject* args, PyObject* k
     obj->kwd_mark = Py_NewRef(state->kwd_mark);
     obj->capacity = maxsize;
     obj->hand = 0;
-    obj->mutex = (_PyRWMutex){0};
+    obj->updating = 0;
     obj->dict = NULL;
     obj->cache = NULL;
 
@@ -1191,22 +1191,9 @@ static PyObject* clock_cache_new(PyTypeObject* type, PyObject* args, PyObject* k
     }
     if (obj->dict == NULL ||
         (maxsize > 0 && obj->cache == NULL)) {
-        // TODO: Error handling
+        if (!PyErr_Occurred()) PyErr_NoMemory();
+        Py_DECREF(obj);
         return NULL;
-    }
-
-    // Allocate entries
-    for (Py_ssize_t i = 0; i < maxsize; i++) {
-        clock_entry* entry = PyObject_New(clock_entry, state->clock_entry_type);
-        if (entry == NULL) {
-            // TODO: Error handling
-            return NULL;
-        }
-        entry->key = NULL;
-        entry->result = NULL;
-        entry->hash = 0;
-        entry->referenced = 0;
-        obj->cache[i] = entry;
     }
     return (PyObject*)obj;
 }
@@ -1214,13 +1201,15 @@ static PyObject* clock_cache_new(PyTypeObject* type, PyObject* args, PyObject* k
 static void clock_cache_dealloc(PyObject* op) {
     clock_cache_object* self = (clock_cache_object*)op;
 
-    Py_DECREF(self->dict);
+    Py_XDECREF(self->dict);
     Py_DECREF(self->func);
     Py_DECREF(self->kwd_mark);
 
     // Deallocate cache entries
-    for (Py_ssize_t i = 0; i < self->capacity; i++) {
-        Py_XDECREF(self->cache[i]);
+    if (self->cache != NULL) {
+        for (Py_ssize_t i = 0; i < self->capacity; i++) {
+            Py_XDECREF(self->cache[i]);
+        }
     }
 
     PyMem_Free(self->cache);
@@ -1230,7 +1219,7 @@ static void clock_cache_dealloc(PyObject* op) {
 }
 
 
-static int clock_cache_get_readlock_held(
+static int clock_cache_get(
     clock_cache_object* self,
     PyObject* key,
     Py_hash_t hash,
@@ -1240,15 +1229,16 @@ static int clock_cache_get_readlock_held(
 
     // Perform lookup
     PyObject* value = NULL;
-    Py_ssize_t found = _Py_dict_lookup((PyDictObject*)self->dict, key, hash, &value);
-    if (found == DKIX_ERROR) return -1;
+    int status = _PyDict_GetItemRef_KnownHash((PyDictObject*)self->dict, key, hash, &value);
+    if (status < 0) return -1;
 
     // Item is found
-    if (value != NULL) {
-        // The fixed pool owns the entry; only the result needs a new reference.
+    if (status == 1) {
+        // The owned entry keeps its immutable key/result alive without a cache lock.
         clock_entry* entry = (clock_entry*)value;
         _Py_atomic_store_uint8_relaxed(&entry->referenced, 1);
         *result = Py_NewRef(entry->result);
+        Py_DECREF(entry);
         return 1;
     }
     return 0;
@@ -1256,47 +1246,60 @@ static int clock_cache_get_readlock_held(
 // 1: hit, 0: miss, -1: error
 
 
-static int clock_cache_put_writelock_held(
+static clock_entry* clock_entry_new(
     clock_cache_object* self,
     PyObject* key,
     Py_hash_t hash,
-    PyObject* result,
-    PyObject** prev_key,
-    PyObject** prev_result
+    PyObject* result
 ) {
-
-    // Find next removal spot
-    while (_Py_atomic_load_uint8_relaxed(&self->cache[self->hand]->referenced)) {
-        _Py_atomic_store_uint8_relaxed(&self->cache[self->hand]->referenced, 0);
-        self->hand = (self->hand + 1) % self->capacity;
-    }
-
-    // Create clock entry
-    clock_entry* entry = self->cache[self->hand];
-
-    // Remove victim
-    if (entry->key != NULL) {
-        int remove_status = _PyDict_DelItem_KnownHash(self->dict, entry->key, entry->hash);
-        if (remove_status < 0) {
-            // TODO: Error handling
-            return -1;
-        }
-    }
-
-    // Insert new entry
-    int status = _PyDict_SetItem_KnownHash(self->dict, key, (PyObject*)entry, hash);
-    if (status < 0) {
-        // TODO: Error handling
-        return -1;
-    }
-
-    // Keep new key and result
-    *prev_key = entry->key;
-    *prev_result = entry->result;
+    _functools_state* state = get_functools_state_by_type(Py_TYPE(self));
+    if (state == NULL) return NULL;
+    clock_entry* entry = PyObject_New(clock_entry, state->clock_entry_type);
+    if (entry == NULL) return NULL;
     entry->key = Py_NewRef(key);
     entry->result = Py_NewRef(result);
     entry->hash = hash;
-    _Py_atomic_store_uint8_relaxed(&entry->referenced, 1);
+    entry->referenced = 1;
+    return entry;
+}
+
+static int clock_cache_put_lock_held(
+    clock_cache_object* self,
+    clock_entry* entry,
+    clock_entry** retired
+) {
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
+    assert(self->updating);
+
+    // Readers can keep marking entries: bound the sweep to one full revolution.
+    Py_ssize_t remaining = self->capacity;
+    while (remaining-- > 0) {
+        clock_entry* candidate = self->cache[self->hand];
+        if (candidate == NULL ||
+            !_Py_atomic_exchange_uint8(&candidate->referenced, 0)) {
+            break;
+        }
+        self->hand = (self->hand + 1) % self->capacity;
+    }
+
+    // Remove victim
+    clock_entry* victim = self->cache[self->hand];
+    if (victim != NULL) {
+        int remove_status = _PyDict_DelItem_KnownHash(self->dict, victim->key, victim->hash);
+        if (remove_status < 0) {
+            return -1;
+        }
+        self->cache[self->hand] = NULL;
+        *retired = victim;      // Transfer the ring's reference; decref after unlocking
+    }
+
+    // Insert new entry
+    int status = _PyDict_SetItem_KnownHash(self->dict, entry->key, (PyObject*)entry, entry->hash);
+    if (status < 0) {
+        return -1;
+    }
+
+    self->cache[self->hand] = (clock_entry*)Py_NewRef(entry);
     self->hand = (self->hand + 1) % self->capacity;
     return 0;
 }
@@ -1320,14 +1323,9 @@ static PyObject* clock_cache_call(PyObject* op, PyObject* args, PyObject* kwargs
         return NULL;
     }
 
-    // Assume key comparisons (__eq__) do not reenter this cache, even indirectly.
-    // Reentrancy while holding the non-reentrant RW lock can deadlock.
     // Query cache
     PyObject* cached_result = NULL;
-    int status;
-    _PyRWMutex_RLock(&self->mutex);
-    status = clock_cache_get_readlock_held(self, key, hash, &cached_result);
-    _PyRWMutex_RUnlock(&self->mutex);
+    int status = clock_cache_get(self, key, hash, &cached_result);
     if (status == 1) {
         Py_DECREF(key);
         return cached_result;
@@ -1346,34 +1344,37 @@ static PyObject* clock_cache_call(PyObject* op, PyObject* args, PyObject* kwargs
         return NULL;
     }
 
-    // Store in cache
-    PyObject* prev_key = NULL;
-    PyObject* prev_result = NULL;
-    int set_status = 0;
-    _PyRWMutex_Lock(&self->mutex);
-    status = clock_cache_get_readlock_held(self, key, hash, &cached_result);
-    if (status == 0) {
-        set_status = clock_cache_put_writelock_held(self, key, hash, result, &prev_key, &prev_result);
-    }
-    _PyRWMutex_Unlock(&self->mutex);
-    if (status == 1) {
-        // Second lookup hit but return computed result
-        Py_DECREF(cached_result);
+    clock_entry* entry = clock_entry_new(self, key, hash, result);
+    if (entry == NULL) {
         Py_DECREF(key);
-        return result;
-    }
-    if (status == -1) {
         Py_DECREF(result);
-        Py_DECREF(key);
         return NULL;
     }
 
-    Py_DECREF(key);
-    if (set_status == -1) {
-        // TODO: Error handling
+    // Only writers serialize. A dict callback may suspend this critical section;
+    // nested/overlapping commits then return their computed result uncached.
+    clock_entry* retired = NULL;
+    int set_status = 0;
+    status = 0;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    if (!self->updating) {
+        self->updating = 1;
+        status = clock_cache_get(self, key, hash, &cached_result);
+        if (status == 0) {
+            set_status = clock_cache_put_lock_held(self, entry, &retired);
+        }
+        self->updating = 0;
     }
-    Py_XDECREF(prev_key);
-    Py_XDECREF(prev_result);
+    Py_END_CRITICAL_SECTION();
+
+    Py_DECREF(entry);
+    Py_XDECREF(retired);
+    Py_XDECREF(cached_result);
+    Py_DECREF(key);
+    if (status < 0 || set_status < 0) {
+        Py_DECREF(result);
+        return NULL;
+    }
     return result;
 }
 
