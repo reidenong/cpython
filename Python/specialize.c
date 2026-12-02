@@ -2370,7 +2370,7 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_ADD_FLOAT);
+                specialize(instr, BINARY_OP_ADD_FLOAT_REUSE);
                 return;
             }
             break;
@@ -2384,7 +2384,7 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_MULTIPLY_FLOAT);
+                specialize(instr, BINARY_OP_MULTIPLY_FLOAT_REUSE);
                 return;
             }
             break;
@@ -2398,7 +2398,7 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_SUBTRACT_FLOAT);
+                specialize(instr, BINARY_OP_SUBTRACT_FLOAT_REUSE);
                 return;
             }
             break;
