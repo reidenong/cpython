@@ -2345,6 +2345,8 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
     assert(_PyOpcode_Caches[BINARY_OP] == INLINE_CACHE_ENTRIES_BINARY_OP);
 
     _PyBinaryOpCache *cache = (_PyBinaryOpCache *)(instr + 1);
+    bool store_fast =
+        instr[INLINE_CACHE_ENTRIES_BINARY_OP + 1].op.code == STORE_FAST;
     if (FT_ATOMIC_LOAD_UINT8_RELAXED(instr->op.code) == BINARY_OP_EXTEND) {
         write_ptr(cache->external_cache, NULL);
     }
@@ -2370,7 +2372,9 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_ADD_FLOAT_REUSE);
+                specialize(instr, store_fast
+                    ? BINARY_OP_ADD_FLOAT_REUSE_FAST
+                    : BINARY_OP_ADD_FLOAT_REUSE);
                 return;
             }
             break;
@@ -2384,7 +2388,9 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_MULTIPLY_FLOAT_REUSE);
+                specialize(instr, store_fast
+                    ? BINARY_OP_MULTIPLY_FLOAT_REUSE_FAST
+                    : BINARY_OP_MULTIPLY_FLOAT_REUSE);
                 return;
             }
             break;
@@ -2398,7 +2404,9 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _Py_CODEUNIT *in
                 return;
             }
             if (PyFloat_CheckExact(lhs)) {
-                specialize(instr, BINARY_OP_SUBTRACT_FLOAT_REUSE);
+                specialize(instr, store_fast
+                    ? BINARY_OP_SUBTRACT_FLOAT_REUSE_FAST
+                    : BINARY_OP_SUBTRACT_FLOAT_REUSE);
                 return;
             }
             break;
