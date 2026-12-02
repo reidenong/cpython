@@ -622,6 +622,9 @@ dummy_func(
             BINARY_OP_MULTIPLY_FLOAT,
             BINARY_OP_ADD_FLOAT,
             BINARY_OP_SUBTRACT_FLOAT,
+            BINARY_OP_MULTIPLY_FLOAT_REUSE,
+            BINARY_OP_ADD_FLOAT_REUSE,
+            BINARY_OP_SUBTRACT_FLOAT_REUSE,
             BINARY_OP_ADD_UNICODE,
             BINARY_OP_SUBSCR_LIST_INT,
             BINARY_OP_SUBSCR_LIST_SLICE,
@@ -848,6 +851,112 @@ dummy_func(
             _GUARD_TOS_FLOAT + _GUARD_NOS_FLOAT + unused/5 + _BINARY_OP_ADD_FLOAT + _POP_TOP_FLOAT + _POP_TOP_FLOAT;
         macro(BINARY_OP_SUBTRACT_FLOAT) =
             _GUARD_TOS_FLOAT + _GUARD_NOS_FLOAT + unused/5 + _BINARY_OP_SUBTRACT_FLOAT + _POP_TOP_FLOAT + _POP_TOP_FLOAT;
+
+        tier1 op(_BINARY_OP_MULTIPLY_FLOAT_REUSE, (left, right -- res)) {
+            PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+            PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+            assert(PyFloat_CheckExact(left_o));
+            assert(PyFloat_CheckExact(right_o));
+            double dres = left_o->ob_fval * right_o->ob_fval;
+            if (PyStackRef_RefcountOnObject(left) &&
+                _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                left_o->ob_fval = dres;
+                res = left;
+                DEAD(left);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(right);
+            }
+            else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                right_o->ob_fval = dres;
+                res = right;
+                DEAD(right);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                DEAD(left);
+            }
+            else {
+                PyObject *boxed = PyFloat_FromDouble(dres);
+                // TODO: Handle allocation failure.
+                res = PyStackRef_FromPyObjectSteal(boxed);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(left);
+                DEAD(right);
+            }
+        }
+
+        tier1 op(_BINARY_OP_ADD_FLOAT_REUSE, (left, right -- res)) {
+            PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+            PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+            assert(PyFloat_CheckExact(left_o));
+            assert(PyFloat_CheckExact(right_o));
+            double dres = left_o->ob_fval + right_o->ob_fval;
+            if (PyStackRef_RefcountOnObject(left) &&
+                _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                left_o->ob_fval = dres;
+                res = left;
+                DEAD(left);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(right);
+            }
+            else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                right_o->ob_fval = dres;
+                res = right;
+                DEAD(right);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                DEAD(left);
+            }
+            else {
+                PyObject *boxed = PyFloat_FromDouble(dres);
+                // TODO: Handle allocation failure.
+                res = PyStackRef_FromPyObjectSteal(boxed);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(left);
+                DEAD(right);
+            }
+        }
+
+        tier1 op(_BINARY_OP_SUBTRACT_FLOAT_REUSE, (left, right -- res)) {
+            PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+            PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+            assert(PyFloat_CheckExact(left_o));
+            assert(PyFloat_CheckExact(right_o));
+            double dres = left_o->ob_fval - right_o->ob_fval;
+            if (PyStackRef_RefcountOnObject(left) &&
+                _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                left_o->ob_fval = dres;
+                res = left;
+                DEAD(left);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(right);
+            }
+            else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                right_o->ob_fval = dres;
+                res = right;
+                DEAD(right);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                DEAD(left);
+            }
+            else {
+                PyObject *boxed = PyFloat_FromDouble(dres);
+                // TODO: Handle allocation failure.
+                res = PyStackRef_FromPyObjectSteal(boxed);
+                PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                DEAD(left);
+                DEAD(right);
+            }
+        }
+
+        macro(BINARY_OP_MULTIPLY_FLOAT_REUSE) =
+            _GUARD_TOS_FLOAT + _GUARD_NOS_FLOAT + unused/5 + _BINARY_OP_MULTIPLY_FLOAT_REUSE;
+        macro(BINARY_OP_ADD_FLOAT_REUSE) =
+            _GUARD_TOS_FLOAT + _GUARD_NOS_FLOAT + unused/5 + _BINARY_OP_ADD_FLOAT_REUSE;
+        macro(BINARY_OP_SUBTRACT_FLOAT_REUSE) =
+            _GUARD_TOS_FLOAT + _GUARD_NOS_FLOAT + unused/5 + _BINARY_OP_SUBTRACT_FLOAT_REUSE;
 
         // Inplace float ops: mutate the uniquely-referenced left operand
         // instead of allocating a new float. Tier 2 only.

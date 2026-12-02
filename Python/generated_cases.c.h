@@ -171,6 +171,75 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_ADD_FLOAT_REUSE) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_ADD_FLOAT_REUSE;
+            (void)(opcode);
+            #endif
+            _Py_CODEUNIT* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 6;
+            INSTRUCTION_STATS(BINARY_OP_ADD_FLOAT_REUSE);
+            static_assert(INLINE_CACHE_ENTRIES_BINARY_OP == 5, "incorrect cache size");
+            _PyStackRef value;
+            _PyStackRef left;
+            _PyStackRef right;
+            _PyStackRef res;
+            // _GUARD_TOS_FLOAT
+            {
+                value = stack_pointer[-1];
+                PyObject *value_o = PyStackRef_AsPyObjectBorrow(value);
+                if (!PyFloat_CheckExact(value_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            // _GUARD_NOS_FLOAT
+            {
+                left = stack_pointer[-2];
+                PyObject *left_o = PyStackRef_AsPyObjectBorrow(left);
+                if (!PyFloat_CheckExact(left_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            /* Skip 5 cache entries */
+            // _BINARY_OP_ADD_FLOAT_REUSE
+            {
+                right = value;
+                PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+                PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+                assert(PyFloat_CheckExact(left_o));
+                assert(PyFloat_CheckExact(right_o));
+                double dres = left_o->ob_fval + right_o->ob_fval;
+                if (PyStackRef_RefcountOnObject(left) &&
+                    _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                    left_o->ob_fval = dres;
+                    res = left;
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
+                else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                    right_o->ob_fval = dres;
+                    res = right;
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                }
+                else {
+                    PyObject *boxed = PyFloat_FromDouble(dres);
+                    res = PyStackRef_FromPyObjectSteal(boxed);
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
+            }
+            stack_pointer[-2] = res;
+            stack_pointer += -1;
+            ASSERT_WITHIN_STACK_BOUNDS(__FILE__, __LINE__);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_ADD_INT) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_ADD_INT;
@@ -558,6 +627,75 @@
                 value = l;
                 assert(PyFloat_CheckExact(PyStackRef_AsPyObjectBorrow(value)));
                 PyStackRef_CLOSE_SPECIALIZED(value, _PyFloat_ExactDealloc);
+            }
+            stack_pointer[-2] = res;
+            stack_pointer += -1;
+            ASSERT_WITHIN_STACK_BOUNDS(__FILE__, __LINE__);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_MULTIPLY_FLOAT_REUSE) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_MULTIPLY_FLOAT_REUSE;
+            (void)(opcode);
+            #endif
+            _Py_CODEUNIT* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 6;
+            INSTRUCTION_STATS(BINARY_OP_MULTIPLY_FLOAT_REUSE);
+            static_assert(INLINE_CACHE_ENTRIES_BINARY_OP == 5, "incorrect cache size");
+            _PyStackRef value;
+            _PyStackRef left;
+            _PyStackRef right;
+            _PyStackRef res;
+            // _GUARD_TOS_FLOAT
+            {
+                value = stack_pointer[-1];
+                PyObject *value_o = PyStackRef_AsPyObjectBorrow(value);
+                if (!PyFloat_CheckExact(value_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            // _GUARD_NOS_FLOAT
+            {
+                left = stack_pointer[-2];
+                PyObject *left_o = PyStackRef_AsPyObjectBorrow(left);
+                if (!PyFloat_CheckExact(left_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            /* Skip 5 cache entries */
+            // _BINARY_OP_MULTIPLY_FLOAT_REUSE
+            {
+                right = value;
+                PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+                PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+                assert(PyFloat_CheckExact(left_o));
+                assert(PyFloat_CheckExact(right_o));
+                double dres = left_o->ob_fval * right_o->ob_fval;
+                if (PyStackRef_RefcountOnObject(left) &&
+                    _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                    left_o->ob_fval = dres;
+                    res = left;
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
+                else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                    right_o->ob_fval = dres;
+                    res = right;
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                }
+                else {
+                    PyObject *boxed = PyFloat_FromDouble(dres);
+                    res = PyStackRef_FromPyObjectSteal(boxed);
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
             }
             stack_pointer[-2] = res;
             stack_pointer += -1;
@@ -1322,6 +1460,75 @@
                 value = l;
                 assert(PyFloat_CheckExact(PyStackRef_AsPyObjectBorrow(value)));
                 PyStackRef_CLOSE_SPECIALIZED(value, _PyFloat_ExactDealloc);
+            }
+            stack_pointer[-2] = res;
+            stack_pointer += -1;
+            ASSERT_WITHIN_STACK_BOUNDS(__FILE__, __LINE__);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_FLOAT_REUSE) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_SUBTRACT_FLOAT_REUSE;
+            (void)(opcode);
+            #endif
+            _Py_CODEUNIT* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 6;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_FLOAT_REUSE);
+            static_assert(INLINE_CACHE_ENTRIES_BINARY_OP == 5, "incorrect cache size");
+            _PyStackRef value;
+            _PyStackRef left;
+            _PyStackRef right;
+            _PyStackRef res;
+            // _GUARD_TOS_FLOAT
+            {
+                value = stack_pointer[-1];
+                PyObject *value_o = PyStackRef_AsPyObjectBorrow(value);
+                if (!PyFloat_CheckExact(value_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            // _GUARD_NOS_FLOAT
+            {
+                left = stack_pointer[-2];
+                PyObject *left_o = PyStackRef_AsPyObjectBorrow(left);
+                if (!PyFloat_CheckExact(left_o)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (BINARY_OP));
+                    JUMP_TO_PREDICTED(BINARY_OP);
+                }
+            }
+            /* Skip 5 cache entries */
+            // _BINARY_OP_SUBTRACT_FLOAT_REUSE
+            {
+                right = value;
+                PyFloatObject *left_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(left);
+                PyFloatObject *right_o = (PyFloatObject *)PyStackRef_AsPyObjectBorrow(right);
+                assert(PyFloat_CheckExact(left_o));
+                assert(PyFloat_CheckExact(right_o));
+                double dres = left_o->ob_fval - right_o->ob_fval;
+                if (PyStackRef_RefcountOnObject(left) &&
+                    _PyObject_IsUniquelyReferenced((PyObject *)left_o)) {
+                    left_o->ob_fval = dres;
+                    res = left;
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
+                else if (PyStackRef_RefcountOnObject(right) &&
+                     _PyObject_IsUniquelyReferenced((PyObject *)right_o)) {
+                    right_o->ob_fval = dres;
+                    res = right;
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                }
+                else {
+                    PyObject *boxed = PyFloat_FromDouble(dres);
+                    res = PyStackRef_FromPyObjectSteal(boxed);
+                    PyStackRef_CLOSE_SPECIALIZED(left, _PyFloat_ExactDealloc);
+                    PyStackRef_CLOSE_SPECIALIZED(right, _PyFloat_ExactDealloc);
+                }
             }
             stack_pointer[-2] = res;
             stack_pointer += -1;
